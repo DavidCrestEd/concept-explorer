@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Interactive Learning Object (PyScript)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- PyScript -->
+  <link rel="stylesheet" href="https://pyscript.net/latest/pyscript.css" />
+  <script defer src="https://pyscript.net/latest/pyscript.js"></script>
+
+  <style>
+    :root { --bg:#f7fbff; --card:#ffffff; --accent:#3b82f6; --muted:#eef2ff; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; background: var(--bg); margin: 0; }
+    header { background: linear-gradient(90deg, var(--accent), #7c3aed); color: #fff; padding: 20px; }
+    header h1 { margin: 0 0 6px; font-size: 1.4rem; }
+    header p { margin: 0; opacity: .95; }
+    .wrap { max-width: 980px; margin: 24px auto; padding: 0 16px; }
+    .grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
+    @media (min-width:900px){ .grid { grid-template-columns: 1.1fr .9fr; } }
+    .card { background: var(--card); border-radius: 14px; padding: 16px; box-shadow: 0 6px 24px rgba(0,0,0,.06); }
+    .card h2 { margin-top: 0; font-size: 1.1rem; }
+    label { display: block; margin: 10px 0 6px; font-weight: 600; }
+    input, textarea, select { width: 100%; border: 1px solid #dbeafe; border-radius: 10px; padding: 10px 12px; background: #fff; }
+    button { border: 0; border-radius: 12px; padding: 10px 14px; cursor: pointer; background: var(--accent); color: #fff; font-weight: 600; }
+    button.secondary { background: #475569; }
+    button.ghost { background: var(--muted); color: #111827; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>Concept Explorer</h1>
+      <p>Students add an example, explain the idea, and export their work as a file.</p>
+    </div>
+  </header>
+
+  <div class="wrap grid">
+    <div class="card">
+      <h2>Activity</h2>
+      <label for="student">Your name</label>
+      <input id="student" placeholder="First name, or initials" />
+
+      <label for="concept">Concept</label>
+      <select id="concept">
+        <option value="metaphor">Metaphor</option>
+        <option value="tone">Tone</option>
+        <option value="bias">Bias</option>
+        <option value="audience">Audience</option>
+        <option value="structure">Structure</option>
+      </select>
+
+      <label for="example">Example (quote, image description, link)</label>
+      <textarea id="example" rows="3" placeholder="Paste or type your example..."></textarea>
+
+      <label for="explain">Explain the effect or meaning</label>
+      <textarea id="explain" rows="4" placeholder="In your own words..."></textarea>
+
+      <div class="row">
+        <button id="add">Add to my notes</button>
+        <button class="ghost" id="clear">Clear fields</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>My Notes</h2>
+      <div id="notes" class="mono" style="min-height:130px;"></div>
+      <div class="row">
+        <button id="download">Download JSON</button>
+        <button class="secondary" id="downloadCsv">Download CSV</button>
+        <input id="upload" type="file" accept=".json" style="display:none"/>
+        <button class="ghost" id="uploadBtn">Load from JSON</button>
+        <button class="ghost" id="reset">Reset notes</button>
+      </div>
+    </div>
+  </div>
+
+  <py-config>
+    packages = []
+  </py-config>
+
+  <py-script>
+from pyscript import Element
+from js import document, Blob, URL
+from pyodide.ffi import to_js
+import json, datetime
+
+state = {"entries": []}
+
+def refresh_view():
+    target = Element("notes")
+    if not state["entries"]:
+        target.write("No notes yet.")
+        return
+    lines = []
+    for i, e in enumerate(state["entries"], start=1):
+        lines.append(f"{i}. [{e['timestamp']}] {e['student']} • {e['concept']}\n   EXAMPLE: {e['example']}\n   EXPLAIN: {e['explain']}\n")
+    target.write("\n".join(lines))
+
+def add_entry(evt=None):
+    student = Element("student").value.strip()
+    concept = Element("concept").value
+    example = Element("example").value.strip()
+    explain = Element("explain").value.strip()
+    if not example or not explain:
+        Element("notes").write("Please add both an example and an explanation.")
+        return
+    state["entries"].append({
+        "student": student or "Anonymous",
+        "concept": concept,
+        "example": example,
+        "explain": explain,
+        "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    })
+    Element("example").value = ""
+    Element("explain").value = ""
+    refresh_view()
+
+def clear_fields(evt=None):
+    Element("example").value = ""
+    Element("explain").value = ""
+
+def download_json(evt=None):
+    content = json.dumps(state, indent=2)
+    blob = Blob.new([content], to_js({"type": "application/json"}))
+    url = URL.createObjectURL(blob)
+    a = document.createElement("a")
+    a.href = url
+    a.download = "concept-notes.json"
+    a.click()
+    URL.revokeObjectURL(url)
+
+def to_csv(rows):
+    # very simple CSV; escape quotes
+    def esc(s): 
+        return '"' + str(s).replace('"', '""') + '"'
+    header = "student,concept,example,explain,timestamp"
+    body = "\n".join([",".join(map(esc, [r["student"], r["concept"], r["example"], r["explain"], r["timestamp"]])) for r in rows])
+    return header + "\n" + body
+
+def download_csv(evt=None):
+    csv = to_csv(state["entries"])
+    blob = Blob.new([csv], to_js({"type": "text/csv"}))
+    url = URL.createObjectURL(blob)
+    a = document.createElement("a")
+    a.href = url
+    a.download = "concept-notes.csv"
+    a.click()
+    URL.revokeObjectURL(url)
+
+def reset_notes(evt=None):
+    state["entries"].clear()
+    refresh_view()
+
+def load_from_file(evt=None):
+    file_input = document.getElementById("upload")
+    file_input.click()
+
+def handle_file_change(evt=None):
+    file = document.getElementById("upload").files.item(0)
+    if not file: 
+        return
+    reader = document.defaultView.FileReader.new()
+    def onload(e):
+        try:
+            data = json.loads(e.target.result)
+            if "entries" in data and isinstance(data["entries"], list):
+                state["entries"] = data["entries"]
+                refresh_view()
+            else:
+                Element("notes").write("Invalid JSON structure.")
+        except Exception as ex:
+            Element("notes").write(f"Error reading file: {ex}")
+    reader.onload = onload
+    reader.readAsText(file)
+
+# Wire up buttons
+document.getElementById("add").addEventListener("click", add_entry)
+document.getElementById("clear").addEventListener("click", clear_fields)
+document.getElementById("download").addEventListener("click", download_json)
+document.getElementById("downloadCsv").addEventListener("click", download_csv)
+document.getElementById("reset").addEventListener("click", reset_notes)
+document.getElementById("uploadBtn").addEventListener("click", load_from_file)
+document.getElementById("upload").addEventListener("change", handle_file_change)
+
+refresh_view()
+  </py-script>
+</body>
+</html>
